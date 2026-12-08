@@ -43,7 +43,7 @@
 
   # Firewall: keep SSH (22) open at all times + Home Assistant (host network, 8123).
   # HARD RULE: never remove 22 from this list (see ~/.vibe/skills/home-server-safety).
-  networking.firewall.allowedTCPPorts = [ 22 8123 ];
+  networking.firewall.allowedTCPPorts = [ 22 8123 8086 ]; # 8086 = ha-mcp HTTP server (secret-path auth)
   # UDP ports for Home Assistant LAN discovery (host network): mDNS (5353) + SSDP (1900).
   networking.firewall.allowedUDPPorts = [ 5353 1900 ];
   # Let IGMP through so the router's multicast snooping keeps our groups alive.
