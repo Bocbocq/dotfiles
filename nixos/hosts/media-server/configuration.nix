@@ -41,6 +41,10 @@
   services.openssh.enable = true;
   virtualisation.docker.enable = true;
 
+  # Firewall: keep SSH (22) open at all times + Home Assistant (host network, 8123).
+  # HARD RULE: never remove 22 from this list (see ~/.vibe/skills/home-server-safety).
+  networking.firewall.allowedTCPPorts = [ 22 8123 ];
+
   hardware.enableRedistributableFirmware = true;
   hardware.enableAllFirmware = true;
   boot.initrd.kernelModules = ["i915"];
@@ -64,6 +68,8 @@
   };
 
   networking.useDHCP = true;
+
+  services.tailscale.enable = true;
 
   # Use the 'powersave' governor to keep clocks lower and heat down
   powerManagement.cpuFreqGovernor = "powersave";
