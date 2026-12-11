@@ -63,6 +63,47 @@
     ip protocol igmp accept
   '';
 
+
+  # Nightly archive of the home-server stack (HA config + consistent DB copy,
+  # zigbee2mqtt + mosquitto data) into /home/boc/backups/<date>, kept 14 days.
+  systemd.services.home-server-backup = {
+    description = "Nightly archive of home-server configs";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${
+        pkgs.writeShellApplication {
+          name = "home-server-backup";
+          runtimeInputs = [ pkgs.coreutils pkgs.gnutar pkgs.gzip pkgs.findutils pkgs.docker ];
+          text = ''
+            set -euo pipefail
+            umask 077
+            DEST=/home/boc/backups/$(date +%F)
+            mkdir -p "$DEST"
+            # consistent copy of the HA database via the container's python (sqlite online backup)
+            mkdir -p /home/boc/home-server/homeassistant/backups
+            docker exec homeassistant python3 -c "import sqlite3; s=sqlite3.connect('/config/home-assistant_v2.db'); d=sqlite3.connect('/config/backups/nightly.db'); s.backup(d); d.close(); s.close()"
+            cp /home/boc/home-server/homeassistant/backups/nightly.db "$DEST/home-assistant_v2.db"
+            # HA config without live db files, logs, lock
+            tar -czf "$DEST/homeassistant-config.tgz" -C /home/boc/home-server/homeassistant \
+              --exclude='home-assistant_v2.db*' --exclude='home-assistant.log*' --exclude='backups' --exclude='.ha_run.lock' .
+            # zigbee2mqtt + mosquitto (config incl. passwd + data)
+            tar -czf "$DEST/zigbee-mosquitto.tgz" -C /home/boc/home-server zigbee2mqtt mosquitto
+            # retention: drop day-folders older than 14 days
+            find /home/boc/backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+            echo "backup done: $DEST"
+          '';
+        }
+      }/bin/home-server-backup";
+    };
+  };
+  systemd.timers.home-server-backup = {
+    description = "Nightly home-server backup";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*-*-* 03:30:00";
+      Persistent = true;
+    };
+  };
   hardware.enableRedistributableFirmware = true;
   hardware.enableAllFirmware = true;
   boot.initrd.kernelModules = ["i915"];
