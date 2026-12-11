@@ -38,6 +38,11 @@
   security.sudo.enable = true;
   security.sudo.wheelNeedsPassword = false;
 
+  # Keep the classic dbus implementation: nixpkgs 27.05 defaults to the broker,
+  # and live-switching dbus triggers the nixos-rebuild pre-switch inhibitor
+  # (which would make the daily system.autoUpgrade switch fail every night).
+  services.dbus.implementation = "dbus";
+
   services.openssh.enable = true;
   virtualisation.docker.enable = true;
 
@@ -76,6 +81,100 @@
   networking.useDHCP = true;
 
   services.tailscale.enable = true;
+  # Auto-join the tailnet at boot with the reusable auth key kept OUTSIDE the
+  # repo at /etc/tailscale/authkey (root:root 0400). It is read at runtime, so
+  # it never enters the nix store or git. On a fresh reinstall, recreate that
+  # file; otherwise fall back to interactive `sudo tailscale login`.
+  systemd.services.tailscale-autologin = {
+    description = "Join the tailnet with the auth key if not logged in";
+    after = [ "tailscaled.service" "network-online.target" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    path = [ pkgs.tailscale pkgs.jq ];
+    script = ''
+      state="$(tailscale status --json 2>/dev/null | jq -r '.BackendState // empty')"
+      if [ "$state" != "Running" ]; then
+        echo "tailscale state: ''${state:-unknown} - logging in with /etc/tailscale/authkey"
+        tailscale up --auth-key "$(cat /etc/tailscale/authkey)"
+      fi
+    '';
+  };
+
+  # Monthly rotation of the reusable Tailscale auth key so it never expires
+  # (auth keys are capped at 90 days). Uses the OAuth client credentials in
+  # /etc/tailscale/oauth-client.env (root:root 0400, outside the repo) to mint a
+  # fresh 90-day key, install it atomically as /etc/tailscale/authkey (read by
+  # tailscale-autologin on next login), and delete superseded rotation keys.
+  # Requires the tailnet tag "tag:media-server" (tagOwners) for OAuth-created keys.
+  systemd.services.tailscale-key-rotate = {
+    description = "Rotate the Tailscale auth key via the OAuth client";
+    serviceConfig = {
+      Type = "oneshot";
+    };
+    path = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.tailscale ];
+    script = ''
+      set -euo pipefail
+      . /etc/tailscale/oauth-client.env
+      : "$TS_OAUTH_CLIENT_ID" "$TS_OAUTH_CLIENT_SECRET"
+      TAILNET="$(tailscale status --json | jq -r .MagicDNSSuffix)"
+      TOKEN="$(curl -sf -X POST https://login.tailscale.com/api/v2/oauth/token \
+        -d grant_type=client_credentials \
+        -d client_id="$TS_OAUTH_CLIENT_ID" \
+        -d client_secret="$TS_OAUTH_CLIENT_SECRET" | jq -r .access_token)"
+      DESC="media-server-nixos-$(date +%Y-%m)"
+      RESP="$(curl -sf -X POST "https://api.tailscale.com/api/v2/tailnet/$TAILNET/keys" \
+        -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+        -d "{\"capabilities\":{\"devices\":{\"create\":{\"reusable\":true,\"ephemeral\":false,\"tags\":[\"tag:media-server\"]}}},\"expirySeconds\":7776000,\"description\":\"$DESC\"}")"
+      NEWKEY="$(printf '%s' "$RESP" | jq -r .key)"
+      NEWID="$(printf '%s' "$RESP" | jq -r .id)"
+      umask 077
+      printf '%s' "$NEWKEY" > /etc/tailscale/authkey.new
+      chmod 0400 /etc/tailscale/authkey.new
+      mv /etc/tailscale/authkey.new /etc/tailscale/authkey
+      echo "installed new auth key: $DESC (id $NEWID)"
+      curl -sf "https://api.tailscale.com/api/v2/tailnet/$TAILNET/keys" -H "Authorization: Bearer $TOKEN" \
+        | jq -r --arg newid "$NEWID" '.keys[] | select(.keyType=="auth") | select((.description // "") | startswith("media-server-nixos")) | select(.id != $newid) | .id' \
+        | while read -r id; do
+            curl -sf -X DELETE "https://api.tailscale.com/api/v2/tailnet/$TAILNET/keys/$id" -H "Authorization: Bearer $TOKEN" >/dev/null || true
+            echo "deleted superseded key: $id"
+          done
+      echo "tailscale auth key rotation done"
+    '';
+  };
+  systemd.timers.tailscale-key-rotate = {
+    description = "Monthly Tailscale auth key rotation";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "monthly";
+      Persistent = true;
+      RandomizedDelaySec = "1h";
+    };
+  };
+
+  # Keep the system (incl. tailscale) current so the node is not flagged as
+  # outdated/vulnerable in the Tailscale admin console. Daily switch from the
+  # dotfiles flake with refreshed inputs; never reboots (allowReboot = false).
+  # NOTE: this auto-activates the flake daily, so openssh + port 22 + docker
+  # must stay enabled in this file at all times (see home-server-safety skill).
+  system.autoUpgrade = {
+    enable = true;
+    flake = "/home/boc/dotfiles/nixos#media-server";
+    flags = [
+      "--update-input"
+      "nixpkgs"
+      "--update-input"
+      "home-manager"
+      "--update-input"
+      "nixos-wsl"
+    ];
+    dates = "daily";
+    operation = "switch";
+    allowReboot = false;
+  };
 
   # Use the 'powersave' governor to keep clocks lower and heat down
   powerManagement.cpuFreqGovernor = "powersave";

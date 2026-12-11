@@ -1,9 +1,8 @@
-{ pkgs, ... }: {
+{pkgs, ...}: {
   imports = [
     ../../home/core.nix
-    ../../home/code
-    ../../home/programs
-    ../../home/shell/shells.nix
+    ../../home/tools.nix
+    ../../home/dev.nix
+    ../../home/shell.nix
   ];
-
 }
