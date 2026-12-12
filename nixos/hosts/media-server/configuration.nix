@@ -22,7 +22,7 @@
   nix.settings.experimental-features = ["nix-command" "flakes"];
   nix.settings.trusted-users = ["root" "boc"];
 
-  environment.systemPackages = with pkgs; [git vim wget docker];
+  environment.systemPackages = with pkgs; [git vim wget docker gnupg];
 
   environment.variables.EDITOR = "vim";
 
@@ -55,9 +55,9 @@
 
   # Firewall: keep SSH (22) open at all times + Home Assistant (host network, 8123).
   # HARD RULE: never remove 22 from this list (see ~/.vibe/skills/home-server-safety).
-  networking.firewall.allowedTCPPorts = [ 22 8123 8086 21063 1883 9001 8090 ]; # 8086 = ha-mcp, 21063 = HomeKit HAP, 1883 = MQTT, 9001 = MQTT ws, 8090 = Zigbee2MQTT frontend
+  networking.firewall.allowedTCPPorts = [ 22 8123 8086 21063 1883 9001 8090 53 80 443 ]; # 53/80/443 = dnsmasq+Caddy for tailscale split-DNS home zone # 8086 = ha-mcp, 21063 = HomeKit HAP, 1883 = MQTT, 9001 = MQTT ws, 8090 = Zigbee2MQTT frontend
   # UDP ports for Home Assistant LAN discovery (host network): mDNS (5353) + SSDP (1900).
-  networking.firewall.allowedUDPPorts = [ 5353 1900 ];
+  networking.firewall.allowedUDPPorts = [ 5353 1900 53 ]; # 53 = DNS for tailscale split-DNS
   # Let IGMP through so the router's multicast snooping keeps our groups alive.
   networking.firewall.extraInputRules = ''
     ip protocol igmp accept

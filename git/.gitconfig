@@ -1,7 +1,7 @@
 [user]
 	name = anthony-bocquet_rimes
 	email = anthony.bocquet@rimes.com
-  signingkey = 2494E579EEAAF2E2
+	signingkey = 5A512C63D11F778E8CC5090B1A26D5E105E9C6FB
 
 [pull]
   rebase = true
